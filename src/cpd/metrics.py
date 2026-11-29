@@ -22,7 +22,7 @@ All objectives are minimized; see :mod:`cpd.landscape` for sign conventions.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Iterable, Sequence
+from typing import Iterable, NamedTuple, Sequence
 
 import numpy as np
 
@@ -48,6 +48,8 @@ __all__ = [
     "SeparationResult",
     "compare_groups",
     "compare_to_constant",
+    "holm_adjust",
+    "RankRow",
     "rank_with_ties",
 ]
 
@@ -395,6 +397,21 @@ class SeparationResult:
     """True when the difference clears ``alpha``. False means *not shown to
     differ*, which is not the same as shown to be equal."""
     alpha: float
+    exact_p: float = float("nan")
+    """The strongest claim the degenerate case can actually support.
+
+    When every seed returns an identical score on one side of a deterministic
+    baseline, no t-test exists -- there is no spread to divide by -- and
+    ``p_value`` reports ``0.0`` by convention. Printed next to real t-test
+    values that convention reads as overwhelming evidence, which ``n`` seeds
+    cannot supply. The exact one-sided sign test can: under a null that puts a
+    draw on either side with equal probability, ``n`` consecutive wins has
+    probability ``2**-n``. At ``n = 5`` that is 0.031 -- still past 0.05, but
+    four orders of magnitude weaker than ``0.0000``.
+
+    NaN whenever a real test ran, and NaN when the seeds match the baseline
+    exactly, where there is no direction to test.
+    """
 
 
 def compare_groups(
@@ -480,6 +497,7 @@ def compare_to_constant(
         return SeparationResult(
             float(np.mean(x)), float(constant), float(constant - np.mean(x)),
             1.0 if identical else 0.0, int(x.size), 1, not identical, alpha,
+            float("nan") if identical else float(2.0 ** -x.size),
         )
     p = float(stats.ttest_1samp(x, popmean=float(constant)).pvalue)
     return SeparationResult(
@@ -494,16 +512,97 @@ def compare_to_constant(
     )
 
 
+def holm_adjust(
+    p_values: Sequence[float], alpha: float = 0.05
+) -> tuple[tuple[float, ...], tuple[bool, ...]]:
+    """Holm-Bonferroni adjustment over a family of tests.
+
+    Each domain runs several pairwise tests against the leader, so the chance
+    that *something* clears 0.05 somewhere is far above 0.05. This repo
+    reported uncorrected p-values and admitted as much; Holm is the correction
+    it should have used.
+
+    Holm rather than Bonferroni because it controls the same family-wise error
+    rate while rejecting at least as much: it compares the smallest p against
+    ``alpha/n``, the next against ``alpha/(n-1)``, and stops at the first
+    failure. Bonferroni divides every threshold by ``n``, which is Holm's first
+    step applied to all of them, so it can only ever be more conservative.
+    Neither assumes the tests are independent.
+
+    Returns adjusted p-values in the input order and the reject flags at
+    ``alpha``. Compare adjusted values against ``alpha`` directly; do not
+    divide again.
+
+    A NaN p-value means the test could not run, not that it failed. Those are
+    excluded from the family size -- counting them would penalise every real
+    test for a comparison nobody made -- and come back NaN, rejecting nothing.
+    """
+    p = np.asarray(list(p_values), dtype=float)
+    if p.size == 0:
+        return (), ()
+
+    real = ~np.isnan(p)
+    n = int(real.sum())
+    adjusted = np.full(p.size, float("nan"))
+    if n == 0:
+        return tuple(adjusted.tolist()), tuple([False] * p.size)
+
+    # Step down in ascending p, carrying the running maximum forward so the
+    # adjusted values stay monotone -- without it a later, larger p could be
+    # adjusted below an earlier one and the rejection set would not nest.
+    order = [i for i in np.argsort(p, kind="stable") if real[i]]
+    running = 0.0
+    for rank, idx in enumerate(order):
+        running = max(running, float(n - rank) * float(p[idx]))
+        adjusted[idx] = min(1.0, running)
+
+    reject = np.zeros(p.size, dtype=bool)
+    reject[real] = adjusted[real] <= alpha
+    return tuple(float(v) for v in adjusted), tuple(bool(v) for v in reject)
+
+
+class RankRow(NamedTuple):
+    """One method's place in a ranking.
+
+    A 3-tuple, so ``for name, mean, separated in ranked`` keeps working, with
+    the fields also reachable by name.
+    """
+
+    name: str
+    mean: float
+    separated: bool
+
+
 def rank_with_ties(
-    scores: dict[str, Sequence[float]], alpha: float = 0.05
-) -> list[tuple[str, float, bool]]:
+    scores: dict[str, Sequence[float]],
+    alpha: float = 0.05,
+    correction: str = "holm",
+) -> list[RankRow]:
     """Order methods best-first, flagging which are indistinguishable from the best.
 
     Returns ``(name, mean, separated_from_best)`` per method, lower mean first.
     The best method is always reported as not separated from itself. Anything
     else carrying ``False`` ties the leader on this evidence and must not be
     described as beaten by it.
+
+    **Every non-leader is tested against the same leader, so this is a family
+    of tests, not one test.** With six rules that is five comparisons per
+    domain, and at ``alpha = 0.05`` each the chance of calling at least one
+    tie a win is far above 5%. ``correction="holm"``, the default, applies the
+    Holm-Bonferroni step-down adjustment across the family before thresholding,
+    which controls the family-wise error rate without Bonferroni's loss of
+    power on the smallest p-value.
+
+    ``correction="none"`` restores the uncorrected per-comparison test. It
+    exists so the two can be printed side by side -- the difference is a
+    result worth seeing, not an implementation detail -- and not because an
+    uncorrected family is ever the right thing to report on its own.
     """
+    if correction not in ("holm", "none"):
+        raise ValueError(
+            f"unknown correction {correction!r}; expected 'holm' or 'none'"
+        )
+
     means = {
         name: float(np.nanmean(values)) if len(values) else float("nan")
         for name, values in scores.items()
@@ -511,11 +610,27 @@ def rank_with_ties(
     order = sorted(means, key=lambda n: (np.isnan(means[n]), means[n]))
     if not order:
         return []
+
     best = order[0]
-    out = []
-    for name in order:
-        if name == best:
-            out.append((name, means[name], False))
-        else:
-            out.append((name, means[name], compare_groups(scores[best], scores[name], alpha).separated))
-    return out
+    challengers = [name for name in order if name != best]
+    results = [compare_groups(scores[best], scores[name], alpha) for name in challengers]
+
+    if correction == "holm":
+        # Thresholded with the same strict `< alpha` that compare_groups uses,
+        # rather than holm_adjust's own `<= alpha` reject flag. The two differ
+        # only at exactly p = alpha, but these verdicts get printed next to the
+        # uncorrected ones, and a pair that disagrees there would look like a
+        # correction effect instead of a tie-break convention.
+        adjusted, _ = holm_adjust([r.p_value for r in results], alpha)
+        verdicts = {
+            name: bool(value < alpha) for name, value in zip(challengers, adjusted)
+        }
+    else:
+        verdicts = {
+            name: result.separated for name, result in zip(challengers, results)
+        }
+
+    return [
+        RankRow(name, means[name], False if name == best else verdicts[name])
+        for name in order
+    ]

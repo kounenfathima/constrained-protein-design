@@ -139,6 +139,10 @@ def main(argv: list[str] | None = None) -> int:
 
     print("\ndoes the ranking survive a change of protein, and is it real?")
     print("  (= means tied with the leader on this evidence; > means separated, p < 0.05)")
+    print("  Each domain tests every non-leader against the same leader, so this is")
+    print("  one family of tests per domain, not one test. `holm` is the reported")
+    print("  verdict; `raw` is shown only so the correction's effect is visible.")
+    ranking_rows = []
     for domain in domains:
         frame = load_sweep(args.track, domain)
         tight = frame["tau"].min()
@@ -150,11 +154,36 @@ def main(argv: list[str] | None = None) -> int:
             for rule in RULES
             if not cell[cell["method"] == rule].empty
         }
-        ranked = rank_with_ties(scores)
-        parts = [ranked[0][0]]
-        for name, _, separated in ranked[1:]:
-            parts.append(f"{'>' if separated else '='} {name}")
-        print(f"  {domain:<12} {' '.join(parts)}")
+        rendered = {}
+        for correction in ("none", "holm"):
+            ranked = rank_with_ties(scores, correction=correction)
+            parts = [ranked[0].name]
+            for row in ranked[1:]:
+                parts.append(f"{'>' if row.separated else '='} {row.name}")
+            rendered[correction] = " ".join(parts)
+        print(f"  {domain:<12} holm  {rendered['holm']}")
+        if rendered["none"] != rendered["holm"]:
+            print(f"  {'':<12} raw   {rendered['none']}")
+            print(f"  {'':<12}       ^ the correction retracts a separation here")
+
+        ranked = rank_with_ties(scores, correction="holm")
+        tied = 1 + sum(1 for row in ranked[1:] if not row.separated)
+        ranking_rows.append({
+            "domain": domain,
+            "tau": float(tight),
+            "n_rules": len(scores),
+            "leader": ranked[0].name,
+            "leader_mean": ranked[0].mean,
+            "ranking_holm": rendered["holm"],
+            "ranking_uncorrected": rendered["none"],
+            "correction_changes_verdict": rendered["none"] != rendered["holm"],
+            "n_tied_with_leader": tied,
+            "separated_from_leader": ";".join(
+                row.name for row in ranked[1:] if row.separated
+            ),
+        })
+    ranking_path = save_results(pd.DataFrame(ranking_rows), f"rankings_{args.track}")
+    print(f"\n  wrote {ranking_path.relative_to(ranking_path.parent.parent)}")
 
     print("\nwhat replicates across every domain?")
     always_separated = None
