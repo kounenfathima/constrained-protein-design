@@ -115,16 +115,6 @@ twenty designs of which **none** satisfy the constraint.
 | [How far these results can be trusted](docs/validation.md) | What additive composition can and cannot support, what its error is made of, what that error costs a search, the limitations, and relation to prior work |
 | [Claim ledger](docs/claims.md) | Every claim graded *established / suggestive / inferred / not claimed*, with the evidence and what would move it |
 
----|---|
-| [How the comparison is built](docs/methods.md) | The shared engine, the two readouts, and the three choices that could have rigged the result |
-| [Is a search needed, and for which question?](docs/results.md) | The search-free baseline, the exact optimum, and the target-window reframing |
-| [Results](docs/results.md) | Per-rule outcomes, feasibility, diversity, NSGA-II, and replication across three domains |
-| [The oracle problem](docs/validation.md) | How far additive composition can be trusted, what its error is made of, and what it costs |
-| [Claim ledger](docs/claims.md) | Every claim, graded established / suggestive / inferred / not claimed, with what would move it |
-| [Limitations](docs/validation.md) | Where this does not reach |
-| [Relation to prior work](docs/validation.md) | What is and is not contributed here |
-| [Running it](docs/methods.md) | Commands that reproduce the committed results byte for byte |
-
 ---
 
 ## Quick start

@@ -709,6 +709,63 @@ def test_the_readme_says_the_bound_stops_at_doubles(readme):
 
 
 # --------------------------------------------------------------------------
+# The documentation has to render
+# --------------------------------------------------------------------------
+#
+# Every test above reads the prose as text, so a table can be checked for the
+# right numbers while being structurally broken on the page. That happened: an
+# edit that replaced a section searched for the next "---" to find its end,
+# matched the table's own |---|---| separator instead of the section rule, and
+# left eight orphaned rows rendering as literal text. A separate edit appended
+# a ledger row after a blank line, detaching it from its table. Neither is
+# visible to a test that only reads values.
+
+
+def _markdown_files():
+    return [README] + sorted(DOCS.glob("*.md")) if DOCS.is_dir() else [README]
+
+
+def _table_defects(path: Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    defects, in_fence = [], False
+    for i, line in enumerate(lines, start=1):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+        if in_fence:
+            continue
+        stripped = line.strip()
+        previous = lines[i - 2].strip() if i >= 2 else ""
+        following = lines[i].strip() if i < len(lines) else ""
+
+        # A separator row. A bare "---" is a horizontal rule, so require a pipe.
+        if "|" in stripped and re.fullmatch(
+            r"\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?", stripped
+        ):
+            if not previous.startswith("|"):
+                defects.append(f"{path.name}:{i} separator row with no header above it")
+            elif stripped.count("|") != previous.count("|"):
+                defects.append(
+                    f"{path.name}:{i} separator has {stripped.count('|')} columns, "
+                    f"header has {previous.count('|')}"
+                )
+
+        # A row with no table on either side renders as a paragraph of pipes.
+        if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
+            if not previous.startswith("|") and not following.startswith("|"):
+                defects.append(f"{path.name}:{i} table row detached from its table")
+    return defects
+
+
+@pytest.mark.parametrize(
+    "path", _markdown_files(), ids=lambda p: p.name
+)
+def test_every_markdown_table_is_well_formed(path):
+    """A table can hold the right numbers and still be broken on the page."""
+    defects = _table_defects(path)
+    assert not defects, "malformed markdown tables:\n  " + "\n  ".join(defects)
+
+
+# --------------------------------------------------------------------------
 # What the additive surrogate costs a search
 # --------------------------------------------------------------------------
 #
