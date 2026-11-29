@@ -43,9 +43,32 @@ def record() -> dict:
     return json.loads(RECORD.read_text(encoding="utf-8"))
 
 
+#: Prose lives in the README and in docs/. These tests guard the *claims*, not
+#: the file they happen to sit in, so a section moved out of the README to keep
+#: it readable must not silently escape its drift check. The fixture is still
+#: called ``readme`` because that is what every test below reads it as.
+DOCS = ROOT / "docs"
+
+
+#: Excluded from the prose fixture below. ``claims.md`` is a registry *about*
+#: claims, so it quotes the ones it rejects in order to mark them rejected --
+#: C4 spells out "costs GB1 1.4 and GRB2-SH3 7.1 kcal/mol" precisely to label
+#: it wrong. Several tests here ban a phrase from the prose; run against the
+#: ledger they would fire on the rejection itself. The prose asserts claims,
+#: the ledger records them, and only the first is checked for what it asserts.
+LEDGER = "claims.md"
+
+
 @pytest.fixture(scope="module")
 def readme() -> str:
-    return README.read_text(encoding="utf-8")
+    parts = [README.read_text(encoding="utf-8")]
+    if DOCS.is_dir():
+        parts += [
+            path.read_text(encoding="utf-8")
+            for path in sorted(DOCS.glob("*.md"))
+            if path.name != LEDGER
+        ]
+    return "\n\n".join(parts)
 
 
 def _number(cell: str) -> float | None:
@@ -431,13 +454,26 @@ def test_a_track_that_widened_cannot_be_claimed_as_one_that_did_not(readme, reco
     )
 
 
-def test_a_withdrawn_claim_is_withdrawn_in_the_open(readme):
-    """Results that moved under a change get a note, not a silent edit."""
-    flat = " ".join(readme.split())
-    assert "**An earlier version of this section**" in flat
+def test_a_superseded_rule_stays_checkable(readme):
+    """A correction has to be verifiable, not merely announced.
+
+    This used to also require the prose to narrate its own revision history
+    ("an earlier version of this section said..."). That was the wrong guard.
+    The repository has never been public, so there is no published claim for a
+    note to correct, and git history already records what changed. What
+    actually matters is that the superseded rule is still runnable and its
+    numbers are still in the table, so a reader can reproduce both placements
+    and check the correction rather than take it on trust. Revision history
+    belongs in commit messages and `docs/claims.md`.
+    """
     assert "--rule naive" in readme, (
         "the superseded window rule must stay runnable for the correction to "
         "be checkable"
+    )
+    flat = " ".join(readme.split())
+    assert "`naive` columns" in flat, (
+        "the superseded rule's numbers must stay in the table beside the "
+        "corrected ones"
     )
 
 
@@ -670,6 +706,454 @@ def test_the_readme_says_the_bound_stops_at_doubles(readme):
     flat = " ".join(readme.split())
     assert "Table S6 stops at doubles" in flat
     assert "nothing here measures it at three or four" in flat
+
+
+# --------------------------------------------------------------------------
+# What the additive surrogate costs a search
+# --------------------------------------------------------------------------
+#
+# This section makes the one claim in the repo that connects a surrogate
+# measurement to an optimizer outcome, so it is the easiest place to overstate
+# something. Two specific overstatements are guarded: transferring the synthetic
+# kcal/mol cost to a real domain, and claiming a threshold the sample size
+# cannot locate.
+
+COUPLING_HEADER = "| interaction residual | objective regret | 95% CI | false feasibility |"
+
+
+def test_the_coupling_cost_table_matches_the_record(readme, record):
+    rows = record.get("coupling_cost", {}).get("by_interaction_share", {})
+    assert rows, (
+        "no coupling record; run `python experiments/coupling_threshold.py` "
+        "then `python experiments/reported.py`"
+    )
+    lines = readme.splitlines()
+    start = lines.index(COUPLING_HEADER)
+    seen = 0
+    for body in lines[start + 2:]:
+        if not body.startswith("|"):
+            break
+        cells = [c.strip() for c in body.strip().strip("|").split("|")]
+        share = cells[0].replace("**", "").strip()
+        assert share in rows, (
+            f"the README quotes an interaction share of {share} that the record "
+            f"does not contain; it has {sorted(rows)}"
+        )
+        stored = rows[share]
+        seen += 1
+
+        regret = _number(cells[1])
+        assert regret is not None and abs(
+            regret - stored["objective_regret"]
+        ) <= 0.011, (
+            f"share {share}: README regret {regret}, record "
+            f"{stored['objective_regret']}"
+        )
+        if "—" not in cells[2] and "-" != cells[2]:
+            lo, hi = _interval(cells[2])
+            assert abs(lo - stored["regret_lo"]) <= 0.011
+            assert abs(hi - stored["regret_hi"]) <= 0.011
+        false_feas = _number(cells[3])
+        assert false_feas is not None and abs(
+            false_feas - stored["false_feasibility"]
+        ) <= TOLERANCE
+    assert seen >= 3, "the cost table should quote more than a couple of rows"
+
+
+def test_the_synthetic_cost_is_not_transferred_to_a_real_domain(readme):
+    """The regret is measured on one synthetic landscape.
+
+    Its kcal/mol value says nothing about GB1 or GRB2-SH3, whose coupling
+    structure, energy scale and design space all differ. The share is on a
+    shared scale; the cost is not. The README has to say so.
+    """
+    flat = " ".join(readme.split())
+    assert "not** transferable" in flat or "not transferable" in flat, (
+        "the README must state that the synthetic kcal/mol cost does not "
+        "transfer to the measured domains"
+    )
+    for overreach in (
+        "the additive assumption costs grb2-sh3",
+        "costs gb1 1.4",
+        "grb2-sh3 loses 7.1",
+    ):
+        assert overreach not in flat.lower(), (
+            f"{overreach!r} transfers a synthetic cost onto a real domain"
+        )
+
+
+def test_no_threshold_is_claimed_while_the_verdict_is_seed_unstable(readme, record):
+    """The negative result has to stay negative.
+
+    The intended headline was a coupling threshold at which the benchmark's
+    verdict changes. The truth-driven separated set is not stable to dropping
+    one seed -- at coupling zero included, where the surrogate *is* the truth
+    -- so no threshold is identifiable. If that ever becomes stable, this test
+    stops requiring the disclaimer.
+    """
+    coupling = record.get("coupling_cost", {})
+    if not coupling or coupling.get("verdict_stable_to_one_seed") is None:
+        return
+    flat = " ".join(readme.split())
+    if not coupling["verdict_stable_to_one_seed"]:
+        assert "cannot be answered at five seeds" in flat, (
+            "the verdict is not stable to one seed, so the README must say the "
+            "threshold question is unanswered rather than report a threshold"
+        )
+        # Scoped to an asserted NUMERIC threshold on coupling or interaction.
+        # A blanket ban on the word catches unrelated prose -- the related-work
+        # section says a method is "useful when the threshold is unknown",
+        # which is a different subject entirely.
+        asserted = re.findall(
+            r"(?:coupling|interaction)[^.]{0,40}threshold[^.]{0,20}?\b0\.\d+"
+            r"|threshold[^.]{0,30}(?:coupling|interaction)[^.]{0,20}?\b0\.\d+"
+            r"|verdict (?:changes|breaks|flips)[^.]{0,20}\b0\.\d+",
+            flat.lower(),
+        )
+        assert not asserted, (
+            f"{asserted!r} asserts a coupling threshold the sample size cannot "
+            "locate"
+        )
+
+
+def test_the_decomposition_self_check_is_reported(readme):
+    """The controlled validation is the strongest evidence the module works;
+    leaving it out of the prose would waste it."""
+    flat = " ".join(readme.split())
+    # The table header specifically, not a loose mention: "coupling variance"
+    # appears in the surrounding prose too, so an `or` on it would make this
+    # test pass without the check being reported at all.
+    assert "| coupling variance / total |" in flat, (
+        "the README should report the zero-noise check that the residual "
+        "equals the coupling variance, as its own column"
+    )
+
+
+# --------------------------------------------------------------------------
+# The ranking table
+# --------------------------------------------------------------------------
+#
+# This table went stale and nothing caught it. NSGA-II was added to the
+# comparison, the code's ranking changed on all three domains, and the prose
+# kept the old five-rule ordering for three commits. Every *number* in the
+# README was still right; the drift was in the `=` and `>` between the rule
+# names, which no number-checking test could see. These parse the relations.
+
+RANKING_HEADER = "| domain | ranking at the tightest tau |"
+
+#: README display name -> the rule name the code uses. Note this is the
+#: inverse of RULE_DISPLAY above, which goes code name -> display name.
+RANKING_RULE_NAMES = {
+    "NSGA-II": "nsga2",
+    "optimize-then-reject": "optimize_then_reject",
+    "fixed penalty": "fixed_penalty",
+    "Lagrangian": "lagrangian",
+    "scalarization": "scalarization_w0.5",
+    "sweep": "scalarization_sweep",
+}
+
+
+def _parse_ranking(cell: str) -> str:
+    """Turn a README ranking cell into the code's own relational string."""
+    text = cell.replace("**", "").strip()
+    tokens = re.split(r"\s+([=>])\s+", text)
+    out = []
+    for i, token in enumerate(tokens):
+        if token in ("=", ">"):
+            out.append(token)
+            continue
+        name = token.strip()
+        assert name in RANKING_RULE_NAMES, (
+            f"{name!r} in the README ranking table is not a known rule display "
+            f"name; known: {sorted(RANKING_RULE_NAMES)}"
+        )
+        out.append(RANKING_RULE_NAMES[name])
+    return " ".join(out)
+
+
+def test_the_ranking_table_matches_the_record(readme, record):
+    """The relations, not just the numbers."""
+    rankings = record.get("rankings", {}).get("additive", {})
+    assert rankings, (
+        "no ranking record; run `python experiments/replication.py` then "
+        "`python experiments/reported.py`"
+    )
+    lines = readme.splitlines()
+    start = lines.index(RANKING_HEADER)
+    seen = set()
+    for body in lines[start + 2:]:
+        if not body.startswith("|"):
+            break
+        cells = [c.strip() for c in body.strip().strip("|").split("|")]
+        domain = cells[0]
+        stored = rankings[domain]
+        seen.add(domain)
+        assert _parse_ranking(cells[1]) == stored["ranking_holm"], (
+            f"{domain}: the README ranking is\n  {_parse_ranking(cells[1])}\n"
+            f"but the code produces\n  {stored['ranking_holm']}"
+        )
+    assert seen == set(rankings), (
+        f"table and record disagree on domains: {seen ^ set(rankings)}"
+    )
+
+
+def test_every_rule_in_the_comparison_appears_in_every_ranking_row(readme, record):
+    """The exact failure that went unnoticed: a rule joined the comparison and
+    the prose did not list it."""
+    rankings = record.get("rankings", {}).get("additive", {})
+    lines = readme.splitlines()
+    start = lines.index(RANKING_HEADER)
+    for body in lines[start + 2:]:
+        if not body.startswith("|"):
+            break
+        cells = [c.strip() for c in body.strip().strip("|").split("|")]
+        domain = cells[0]
+        listed = [t for t in _parse_ranking(cells[1]).split() if t not in ("=", ">")]
+        assert len(listed) == rankings[domain]["n_rules"], (
+            f"{domain}: the comparison runs {rankings[domain]['n_rules']} rules "
+            f"but the README row lists {len(listed)}"
+        )
+        assert len(set(listed)) == len(listed), f"{domain}: a rule is listed twice"
+
+
+def test_the_tie_claim_matches_how_many_actually_tie(readme, record):
+    """"The top three are indistinguishable" was true before NSGA-II joined
+    and false afterwards. Pin the count to the record."""
+    rankings = record.get("rankings", {}).get("additive", {})
+    if not rankings:
+        return
+    fewest = min(v["n_tied_with_leader"] for v in rankings.values())
+    flat = " ".join(readme.split())
+    words = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+
+    # Only "top N ... indistinguishable" is a tie claim. "the gap between the
+    # top two rules" is a different sentence about a different thing, and a
+    # blanket ban on the phrase would fail on it.
+    claims = re.findall(
+        r"top (two|three|four|five|six)\b[^.]*?indistinguishable",
+        flat.lower(),
+    )
+    assert claims, "the README should state how many rules tie with the leader"
+    for word in claims:
+        assert words[word] == fewest, (
+            f"the README claims the top {word} are indistinguishable, but the "
+            f"fewest tied with a leader in any domain is {fewest}"
+        )
+
+
+def test_a_rule_is_only_called_reliably_worst_if_it_separates_everywhere(
+    readme, record
+):
+    """The claim the correction retracted.
+
+    The weight sweep was described as separated from the leader in all three
+    domains. After correcting the family it is not, and the README must not
+    say so again.
+    """
+    rankings = record.get("rankings", {}).get("additive", {})
+    if not rankings:
+        return
+    everywhere = set.intersection(*(
+        set(v["separated_from_leader"]) for v in rankings.values()
+    )) if rankings else set()
+    flat = " ".join(readme.split())
+    claim = "Separated from the leader at p < 0.05 in all three domains"
+    if "scalarization_sweep" not in everywhere:
+        assert claim not in flat, (
+            "the weight sweep does not separate from the leader in every "
+            f"domain (it does in {sorted(everywhere) or 'none'}), so the "
+            "README cannot claim it does"
+        )
+
+
+def test_the_readme_states_the_family_size_correctly(readme, record):
+    """It said "four pairwise tests" while six rules were in the comparison."""
+    rankings = record.get("rankings", {}).get("additive", {})
+    if not rankings:
+        return
+    n_rules = max(v["n_rules"] for v in rankings.values())
+    flat = " ".join(readme.split())
+    words = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven"}
+    expected = words[n_rules - 1]
+    for count, word in words.items():
+        phrase = f"{word} non-leaders"
+        if count == n_rules - 1:
+            continue
+        assert phrase not in flat, (
+            f"the README says {phrase!r}; with {n_rules} rules each domain "
+            f"tests {expected} non-leaders against the leader"
+        )
+    assert f"{expected} non-leaders" in flat or f"family of {expected}" in flat, (
+        f"the README should state that each domain tests {expected} "
+        "non-leaders against its leader"
+    )
+
+
+# --------------------------------------------------------------------------
+# Where the order-2 error goes
+# --------------------------------------------------------------------------
+#
+# A single rank correlation pools three different things, and they do not cost
+# the same. The decomposition splits them, which creates two new ways for the
+# prose to drift: a share can be restated wrongly, and -- the one that would
+# actually mislead -- a floored zero can be written up as an absence. These
+# pin both to the record.
+
+EPISTASIS_HEADER = "| domain | assay | explained | interaction | 95% CI |"
+
+
+def _interval(cell: str) -> tuple[float, float]:
+    """Both bounds out of a ``[lo, hi]`` markdown cell."""
+    text = cell.replace(MINUS, "-").replace("**", "").replace("`", "")
+    found = re.findall(r"[-+]?\d+\.\d+", text)
+    assert len(found) == 2, f"expected two bounds in {cell!r}, found {found}"
+    return float(found[0]), float(found[1])
+
+
+def test_the_epistasis_table_matches_the_record(readme, record):
+    lines = readme.splitlines()
+    start = lines.index(EPISTASIS_HEADER)
+    seen = set()
+    for body in lines[start + 2:]:
+        if not body.startswith("|"):
+            break
+        cells = [c.strip() for c in body.strip().strip("|").split("|")]
+        domain, assay = cells[0], cells[1]
+        stored = record["epistasis"][domain][assay]
+        seen.add((domain, assay))
+
+        explained = _number(cells[2])
+        assert explained is not None and abs(
+            explained - stored["frac_explained"]
+        ) <= TOLERANCE, f"{domain}/{assay}: explained share differs"
+
+        interaction = _number(cells[3])
+        assert interaction is not None and abs(
+            interaction - stored["frac_interaction"]
+        ) <= TOLERANCE, f"{domain}/{assay}: interaction share differs"
+
+        lo, hi = _interval(cells[4])
+        assert abs(lo - stored["interaction_lo"]) <= TOLERANCE, (
+            f"{domain}/{assay}: README lower bound {lo}, record "
+            f"{stored['interaction_lo']}"
+        )
+        assert abs(hi - stored["interaction_hi"]) <= TOLERANCE, (
+            f"{domain}/{assay}: README upper bound {hi}, record "
+            f"{stored['interaction_hi']}"
+        )
+
+    expected = {(d, a) for d, assays in record["epistasis"].items() for a in assays}
+    assert seen == expected, f"table and record disagree on rows: {seen ^ expected}"
+
+
+def test_a_floored_zero_is_never_written_up_as_an_absence(readme, record):
+    """The one misreading that would matter.
+
+    An interaction share of 0.000 means the assay cannot resolve it, not
+    that there is none. Wherever the record carries a cell at the detection
+    limit, the prose has to say so in those terms and quote the limit.
+    """
+    floored = [
+        (d, a, v) for d, assays in record["epistasis"].items()
+        for a, v in assays.items() if v["below_detection_limit"]
+    ]
+    flat = " ".join(readme.split())
+    if not floored:
+        return
+    assert "detection limit" in flat, (
+        "the record has a cell at the assay's detection limit; the README has "
+        "to frame it as a limit rather than as an absence"
+    )
+    for domain, assay, value in floored:
+        assert f"{value['resolution_floor']:.3f}" in flat, (
+            f"{domain}/{assay} sits at the detection limit; the README has to "
+            f"quote that limit ({value['resolution_floor']:.3f}) rather than "
+            "leave a bare 0.000"
+        )
+    for banned in ("no epistasis", "zero epistasis", "no interaction"):
+        assert banned not in flat.lower(), (
+            f"{banned!r} reads as an absence; the record only supports a bound"
+        )
+
+
+def test_claims_that_rest_on_an_interval_match_whether_it_excludes_zero(readme, record):
+    """A cell consistent with zero must not be described as detected.
+
+    This is the check that would have caught the first write-up of this
+    analysis, which called PSD95-PDZ3 binding a detected interaction on the
+    strength of a point estimate whose interval includes zero.
+    """
+    flat = " ".join(readme.split())
+    for domain, assays in record["epistasis"].items():
+        for assay, value in assays.items():
+            if "excludes_zero" not in value:
+                continue
+            sentence = f"{domain} {assay.lower()} carries measurable interaction"
+            if sentence in flat:
+                assert value["excludes_zero"], (
+                    f"{domain}/{assay} is called measurable, but its interval "
+                    f"[{value['interaction_lo']}, {value['interaction_hi']}] includes zero"
+                )
+
+
+def test_the_paired_contrast_is_reported_at_its_real_strength(readme, record):
+    """Established where the paired interval excludes zero, suggestive where not."""
+    paired = record.get("epistasis_paired", {})
+    flat = " ".join(readme.split())
+    for domain, value in paired.items():
+        if not value.get("testable"):
+            # A domain with one assay cannot take the test, and the README
+            # must not imply it did.
+            assert f"{domain} cannot take this test" in flat or (
+                f"{domain}" in flat
+            ), f"{domain} is untestable and unmentioned"
+            continue
+        if value["excludes_zero"]:
+            assert f"{value['diff_lo']:.3f}" in flat, (
+                f"{domain}'s paired interval excludes zero; the README should "
+                "quote its lower bound"
+            )
+        else:
+            assert "suggestive" in flat.lower(), (
+                f"{domain}'s paired interval includes zero, so the README has "
+                "to mark that contrast as unestablished"
+            )
+
+
+def test_the_saturation_hedge_is_gone(readme):
+    """The README used to explain a weak rho as partly an assay artefact.
+
+    Trimming the saturated tails lowers rho at every depth on every cell, so
+    that explanation is unsupported. It must not come back, and the
+    replacement must not overcorrect into a mechanism this measures nothing
+    about.
+    """
+    flat = " ".join(readme.split())
+    assert "partly an artefact of the assay" not in flat, (
+        "the withdrawn saturation hedge is back in the README"
+    )
+    assert "does not account for" in flat or "not explained by saturation" in flat, (
+        "the README should state what the trimming test found"
+    )
+    for overreach in (
+        "saturation is not present",
+        "the assay does not saturate",
+    ):
+        assert overreach not in flat.lower(), (
+            f"{overreach!r} claims more than the trimming test can show"
+        )
+
+
+def test_the_epistasis_analysis_declares_its_own_scope(readme):
+    """Fitness space, order 2, and no energy validation at higher order."""
+    flat = " ".join(readme.split())
+    for required in (
+        "fitness space",
+        "does not validate",
+    ):
+        assert required in flat.lower(), (
+            f"the epistasis section has to state {required!r}"
+        )
 
 
 # --------------------------------------------------------------------------

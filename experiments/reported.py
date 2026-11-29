@@ -186,6 +186,137 @@ def _additivity_rows() -> dict:
     return out
 
 
+def _coupling_rows() -> dict:
+    """What an additive surrogate costs a search, per coupling strength.
+
+    Keyed by the interaction-residual share rather than the coupling scale,
+    because the share is the quantity the README compares against the measured
+    domains and the scale is an implementation detail of the landscape.
+    """
+    path = RESULTS_DIR / "coupling_threshold.csv"
+    if not path.exists():
+        return {}
+    frame = pd.read_csv(path)
+    rows = {}
+    for _, row in frame.iterrows():
+        rows[f"{float(row['frac_interaction_binding']):.3f}"] = {
+            "coupling_scale": float(row["coupling_scale"]),
+            "objective_regret": round(float(row["objective_regret"]), 2),
+            "regret_lo": round(float(row["regret_lo"]), 2),
+            "regret_hi": round(float(row["regret_hi"]), 2),
+            "regret_excludes_zero": bool(row["regret_excludes_zero"]),
+            "false_feasibility": round(float(row["false_feasibility"]), 3),
+        }
+    out: dict = {"by_interaction_share": rows}
+
+    ranks = RESULTS_DIR / "coupling_threshold_rankings.csv"
+    if ranks.exists():
+        rframe = pd.read_csv(ranks)
+        out["verdict_stable_to_one_seed"] = bool(
+            rframe["stable_to_one_seed"].all()
+        )
+        out["n_strengths_unstable"] = int((~rframe["stable_to_one_seed"]).sum())
+        out["n_strengths"] = int(len(rframe))
+        zero = rframe[rframe["coupling_scale"] == 0.0]
+        out["unstable_even_at_zero_coupling"] = (
+            bool(not zero.iloc[0]["stable_to_one_seed"]) if not zero.empty else None
+        )
+    return out
+
+
+def _ranking_rows() -> dict:
+    """The per-domain ranking of rules, as a relational string.
+
+    This block exists because the README's ranking table went stale and
+    nothing caught it: a rule was added to the comparison, the code's ranking
+    changed, and the prose kept the old ordering for three commits. The
+    guarded figures were all still correct -- the drift was in the ``=`` and
+    ``>`` between the names, which no number-checking test could see.
+    """
+    out: dict = {}
+    for track in TRACKS:
+        path = RESULTS_DIR / f"rankings_{track}.csv"
+        if not path.exists():
+            continue
+        frame = pd.read_csv(path)
+        for _, row in frame.iterrows():
+            out.setdefault(track, {})[str(row["domain"])] = {
+                "leader": str(row["leader"]),
+                "n_rules": int(row["n_rules"]),
+                "ranking_holm": str(row["ranking_holm"]),
+                "ranking_uncorrected": str(row["ranking_uncorrected"]),
+                "correction_changes_verdict": bool(row["correction_changes_verdict"]),
+                "n_tied_with_leader": int(row["n_tied_with_leader"]),
+                "separated_from_leader": (
+                    str(row["separated_from_leader"]).split(";")
+                    if isinstance(row["separated_from_leader"], str)
+                    and row["separated_from_leader"]
+                    else []
+                ),
+            }
+    return out
+
+
+def _epistasis_rows() -> dict:
+    """Where the additive oracle's order-2 error goes, and how sure we are.
+
+    Two files, because a point estimate without its interval is the thing that
+    misled this README before. The decomposition supplies the shares; the
+    bootstrap supplies the bounds, taken from the ``positions`` scheme because
+    it is the most conservative of the three and the one the prose quotes.
+    """
+    decomposition = RESULTS_DIR / "epistasis_decomposition.csv"
+    if not decomposition.exists():
+        return {}
+
+    frame = pd.read_csv(decomposition)
+    out: dict = {}
+    for _, row in frame.iterrows():
+        out.setdefault(str(row["domain"]), {})[str(row["assay"])] = {
+            "n_doubles": int(row["n_doubles"]),
+            "frac_explained": round(float(row["frac_explained"]), 3),
+            "frac_interaction": round(float(row["frac_interaction"]), 3),
+            "resolution_floor": round(float(row["resolution_floor"]), 3),
+            "below_detection_limit": bool(row["below_detection_limit"]),
+            "rho_gain": round(float(row["rho_gain"]), 3),
+        }
+
+    interval = RESULTS_DIR / "epistasis_ci.csv"
+    if interval.exists():
+        strict = pd.read_csv(interval)
+        strict = strict[strict["scheme"] == "positions"]
+        for _, row in strict.iterrows():
+            cell = out.get(str(row["domain"]), {}).get(str(row["assay"]))
+            if cell is None:
+                continue
+            cell["interaction_lo"] = round(float(row["interaction_lo"]), 3)
+            cell["interaction_hi"] = round(float(row["interaction_hi"]), 3)
+            cell["excludes_zero"] = bool(row["excludes_zero"])
+            cell["gain_below_zero"] = bool(row["gain_below_zero"])
+    return out
+
+
+def _epistasis_paired_rows() -> dict:
+    """Objective-minus-constraint, per domain, from one shared resample."""
+    path = RESULTS_DIR / "epistasis_paired.csv"
+    if not path.exists():
+        return {}
+    frame = pd.read_csv(path)
+    out: dict = {}
+    for _, row in frame.iterrows():
+        if not bool(row["testable"]):
+            out[str(row["domain"])] = {"testable": False}
+            continue
+        out[str(row["domain"])] = {
+            "testable": True,
+            "difference": round(float(row["difference"]), 3),
+            "diff_lo": round(float(row["diff_lo"]), 3),
+            "diff_hi": round(float(row["diff_hi"]), 3),
+            "excludes_zero": bool(row["excludes_zero"]),
+        }
+    return out
+
+
 def collect() -> dict:
     """Gather every figure the README quotes, from the committed result files."""
     record: dict = {
@@ -200,6 +331,10 @@ def collect() -> dict:
         "uncertainty": _uncertainty_rows(),
         "diversity": _diversity_rows(),
         "additivity": _additivity_rows(),
+        "rankings": _ranking_rows(),
+        "epistasis": _epistasis_rows(),
+        "epistasis_paired": _epistasis_paired_rows(),
+        "coupling_cost": _coupling_rows(),
     }
     missing = [t for t, rows in record["baselines"].items() if not rows]
     if missing:

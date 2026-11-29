@@ -89,6 +89,78 @@
       }
     }
   },
+  "coupling_cost": {
+    "by_interaction_share": {
+      "0.000": {
+        "coupling_scale": 0.0,
+        "false_feasibility": 0.0,
+        "objective_regret": 0.0,
+        "regret_excludes_zero": false,
+        "regret_hi": 0.0,
+        "regret_lo": 0.0
+      },
+      "0.018": {
+        "coupling_scale": 0.35,
+        "false_feasibility": 0.039,
+        "objective_regret": 0.12,
+        "regret_excludes_zero": false,
+        "regret_hi": 0.7,
+        "regret_lo": -0.46
+      },
+      "0.067": {
+        "coupling_scale": 0.7,
+        "false_feasibility": 0.06,
+        "objective_regret": 1.41,
+        "regret_excludes_zero": true,
+        "regret_hi": 2.04,
+        "regret_lo": 0.78
+      },
+      "0.129": {
+        "coupling_scale": 1.0,
+        "false_feasibility": 0.074,
+        "objective_regret": 2.95,
+        "regret_excludes_zero": true,
+        "regret_hi": 3.61,
+        "regret_lo": 2.29
+      },
+      "0.225": {
+        "coupling_scale": 1.4,
+        "false_feasibility": 0.087,
+        "objective_regret": 6.29,
+        "regret_excludes_zero": true,
+        "regret_hi": 7.37,
+        "regret_lo": 5.2
+      },
+      "0.299": {
+        "coupling_scale": 1.7,
+        "false_feasibility": 0.093,
+        "objective_regret": 7.11,
+        "regret_excludes_zero": true,
+        "regret_hi": 8.22,
+        "regret_lo": 6.0
+      },
+      "0.395": {
+        "coupling_scale": 2.1,
+        "false_feasibility": 0.104,
+        "objective_regret": 10.23,
+        "regret_excludes_zero": true,
+        "regret_hi": 11.6,
+        "regret_lo": 8.87
+      },
+      "0.500": {
+        "coupling_scale": 2.6,
+        "false_feasibility": 0.12,
+        "objective_regret": 15.01,
+        "regret_excludes_zero": true,
+        "regret_hi": 16.64,
+        "regret_lo": 13.38
+      }
+    },
+    "n_strengths": 8,
+    "n_strengths_unstable": 6,
+    "unstable_even_at_zero_coupling": true,
+    "verdict_stable_to_one_seed": false
+  },
   "diversity": {
     "GB1": {
       "fixed_penalty": {
@@ -238,6 +310,129 @@
         "mean_distance": 3.08,
         "n_feasible": 20.0,
         "positions_used": 6.4
+      }
+    }
+  },
+  "epistasis": {
+    "GB1": {
+      "Binding": {
+        "below_detection_limit": false,
+        "excludes_zero": true,
+        "frac_explained": 0.887,
+        "frac_interaction": 0.081,
+        "gain_below_zero": true,
+        "interaction_hi": 0.131,
+        "interaction_lo": 0.038,
+        "n_doubles": 382753,
+        "resolution_floor": 0.032,
+        "rho_gain": -0.023
+      }
+    },
+    "GRB2-SH3": {
+      "Abundance": {
+        "below_detection_limit": false,
+        "excludes_zero": false,
+        "frac_explained": 0.889,
+        "frac_interaction": 0.015,
+        "gain_below_zero": true,
+        "interaction_hi": 0.033,
+        "interaction_lo": 0.0,
+        "n_doubles": 23839,
+        "resolution_floor": 0.095,
+        "rho_gain": -0.029
+      },
+      "Binding": {
+        "below_detection_limit": false,
+        "excludes_zero": true,
+        "frac_explained": 0.528,
+        "frac_interaction": 0.29,
+        "gain_below_zero": true,
+        "interaction_hi": 0.386,
+        "interaction_lo": 0.185,
+        "n_doubles": 32187,
+        "resolution_floor": 0.181,
+        "rho_gain": -0.073
+      }
+    },
+    "PSD95-PDZ3": {
+      "Abundance": {
+        "below_detection_limit": true,
+        "excludes_zero": false,
+        "frac_explained": 0.87,
+        "frac_interaction": 0.0,
+        "gain_below_zero": true,
+        "interaction_hi": 0.011,
+        "interaction_lo": 0.0,
+        "n_doubles": 4377,
+        "resolution_floor": 0.16,
+        "rho_gain": -0.019
+      },
+      "Binding": {
+        "below_detection_limit": false,
+        "excludes_zero": false,
+        "frac_explained": 0.749,
+        "frac_interaction": 0.106,
+        "gain_below_zero": true,
+        "interaction_hi": 0.257,
+        "interaction_lo": 0.0,
+        "n_doubles": 5014,
+        "resolution_floor": 0.145,
+        "rho_gain": -0.051
+      }
+    }
+  },
+  "epistasis_paired": {
+    "GB1": {
+      "testable": false
+    },
+    "GRB2-SH3": {
+      "diff_hi": 0.376,
+      "diff_lo": 0.155,
+      "difference": 0.275,
+      "excludes_zero": true,
+      "testable": true
+    },
+    "PSD95-PDZ3": {
+      "diff_hi": 0.253,
+      "diff_lo": 0.0,
+      "difference": 0.106,
+      "excludes_zero": false,
+      "testable": true
+    }
+  },
+  "rankings": {
+    "additive": {
+      "GB1": {
+        "correction_changes_verdict": true,
+        "leader": "nsga2",
+        "n_rules": 6,
+        "n_tied_with_leader": 5,
+        "ranking_holm": "nsga2 = fixed_penalty = optimize_then_reject = lagrangian = scalarization_w0.5 > scalarization_sweep",
+        "ranking_uncorrected": "nsga2 = fixed_penalty = optimize_then_reject = lagrangian > scalarization_w0.5 > scalarization_sweep",
+        "separated_from_leader": [
+          "scalarization_sweep"
+        ]
+      },
+      "GRB2-SH3": {
+        "correction_changes_verdict": false,
+        "leader": "scalarization_w0.5",
+        "n_rules": 6,
+        "n_tied_with_leader": 4,
+        "ranking_holm": "scalarization_w0.5 = fixed_penalty = lagrangian = nsga2 > scalarization_sweep > optimize_then_reject",
+        "ranking_uncorrected": "scalarization_w0.5 = fixed_penalty = lagrangian = nsga2 > scalarization_sweep > optimize_then_reject",
+        "separated_from_leader": [
+          "scalarization_sweep",
+          "optimize_then_reject"
+        ]
+      },
+      "PSD95-PDZ3": {
+        "correction_changes_verdict": true,
+        "leader": "nsga2",
+        "n_rules": 6,
+        "n_tied_with_leader": 6,
+        "ranking_holm": "nsga2 = lagrangian = fixed_penalty = scalarization_w0.5 = scalarization_sweep = optimize_then_reject",
+        "ranking_uncorrected": "nsga2 = lagrangian = fixed_penalty = scalarization_w0.5 > scalarization_sweep > optimize_then_reject",
+        "separated_from_leader": []
       }
     }
   },
